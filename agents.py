@@ -997,7 +997,7 @@ class Panel:
         if update.callback_query:
             await self.callback(update.callback_query)
             return True
-        text = "" if tg.forwarded(msg) else (msg.text or "").strip()
+        text = "" if tg.forwarded(msg) else tg.written(msg).strip()
         caption = "" if text or tg.forwarded(msg) else (msg.caption or "").strip()
         if caption.split(maxsplit=1)[:1] in (["/codex"], ["/claude"], ["/cli"], ["/to"]):
             text = caption  # Подпись к фото или файлу тоже выбирает агента.
@@ -1101,7 +1101,7 @@ class Panel:
             await self.dashboard(name)
         elif name in self.claudes:
             state = self.states[name]
-            prompt = (msg.text or msg.caption or "") if task is None else task
+            prompt = (tg.written(msg) or msg.caption or "") if task is None else task
             attached = tg.attached(msg)
             if msg.audio or msg.voice:
                 await self.say("Claude не понимает звук. Отправь запись в Codex или пришли задачу текстом.", claude=True)
@@ -1114,16 +1114,17 @@ class Panel:
                     if not await self.connect_claude(bound.sid if bound else "", name=name):
                         return True
                 blocks = []
-                if path := await tg.download(self.bot, msg):
+                for number, (kind, media) in enumerate(attached, 1):
+                    path = await tg.download(self.bot, kind, media)
                     if isinstance(self.claudes[name], LiveClaude):
-                        prompt += tg.file_note(msg, path)
+                        prompt += tg.file_note(media, path, number if len(attached) > 1 else 0)
                     elif block := claude_block(path):
                         blocks.append(block)
                     else:
                         await self.say(f"[{name}] Пришли фото до 3,75 МБ, PDF или текст до 200 КБ. "
                                        "Остальные файлы отправляй в Codex.", claude=True)
                         return True
-                job = Job(tg.quoted(msg, prompt) or "Посмотри вложение.", blocks, bool(path),
+                job = Job(tg.quoted(msg, prompt) or "Посмотри вложение.", blocks, bool(attached),
                           agent.window.sid if self.live(name) else "")
                 if state.turn or state.queue or (self.live(name) and agent.window.status != "idle"):
                     await self.enqueue(name, job)
@@ -1137,7 +1138,7 @@ class Panel:
                 await chat.update(update, task)
             finally:
                 if chat.turn and chat.turn != before:
-                    title = "Пересланное сообщение" if tg.forwarded(msg) else task or msg.text or msg.caption or "Вложение"
+                    title = "Пересланное сообщение" if tg.forwarded(msg) else task or tg.written(msg) or msg.caption or "Вложение"
                     state.start(chat.turn, started, title)
         return True
 

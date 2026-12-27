@@ -66,6 +66,30 @@ def decorate(parts):
     return text, entities
 
 
+async def post(method, chat, content, **options):
+    """Отправляет новое сообщение в текущую тему."""
+    try:
+        return await method(chat, content, **options, **place())
+    except TelegramBadRequest as exc:
+        if not place() or not any(word in str(exc).lower() for word in ("thread not found", "topic")):
+            raise
+        LOST.add(TOPIC.get())
+        TOPIC.set(None)  # Тему удалили. Ответ важнее места, отправляем в общий чат.
+        return await method(chat, content, **options)
+
+
+async def persist(publish, attempts=True):
+    # Codex не повторит событие. Без новой попытки ответ или запрос доступа потеряется.
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            return await publish()
+        except TRANSIENT as exc:
+            if not attempts or time.monotonic() >= deadline:
+                raise
+            await asyncio.sleep(getattr(exc, "retry_after", 5))
+
+
 async def send(bot, chat, parts, markup=None, edit=None, formatting=()):
     text, entities = decorate(parts)
     # Разметка ответа отсчитывается от начала последней части.
@@ -75,25 +99,10 @@ async def send(bot, chat, parts, markup=None, edit=None, formatting=()):
     async def publish():
         options = dict(entities=entities, reply_markup=markup, disable_web_page_preview=True)
         if edit is None:
-            try:
-                return await bot.send_message(chat, text, **options, **place())
-            except TelegramBadRequest as exc:
-                if not place() or not any(word in str(exc).lower() for word in ("thread not found", "topic")):
-                    raise
-                LOST.add(TOPIC.get())
-                TOPIC.set(None)  # Тему удалили. Ответ важнее места, отправляем в общий чат.
-                return await bot.send_message(chat, text, **options)
+            return await post(bot.send_message, chat, text, **options)
         return await bot.edit_message_text(text, chat_id=chat, message_id=edit, **options)
     async def retry():
-        # Codex не повторит событие. Без новой попытки ответ или запрос доступа потеряется.
-        deadline = time.monotonic() + 300
-        while True:
-            try:
-                return await publish()
-            except TRANSIENT as exc:
-                if edit is not None or time.monotonic() >= deadline:
-                    raise
-                await asyncio.sleep(getattr(exc, "retry_after", 5))
+        return await persist(publish, edit is None)
     try:
         return await retry()
     except TelegramBadRequest as exc:

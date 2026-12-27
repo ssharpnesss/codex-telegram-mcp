@@ -313,7 +313,8 @@ class Arguments(BaseModel):
 
 
 class Send(Arguments):
-    text: str = Field("", max_length=40000, description="Текст сообщения, например «Отчёт готов».")
+    text: str = Field("", max_length=40000, description="Текст сообщения в Markdown, например «Отчёт готов». "
+                      "Заголовки, списки, таблицы, код и формулы $$…$$ Telegram покажет с оформлением.")
     files: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(
         default_factory=list, max_length=5, description="Файлы из разрешённых папок. Полный путь или путь от рабочего стола, например Reports/result.pdf.")
 
@@ -329,7 +330,7 @@ class Message(Arguments):
 
 
 class Edit(Message):
-    text: str = Field(min_length=1, max_length=4096, description="Новый текст целиком, например «Отчёт обновлён».")
+    text: str = Field(min_length=1, max_length=4096, description="Новый текст целиком в Markdown, например «Отчёт обновлён».")
 
 
 class React(Message):

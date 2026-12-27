@@ -301,7 +301,7 @@ class Guests:
     async def message(self, msg):
         if tg.forwarded(msg):
             return
-        uid, text = msg.chat.id, (msg.text or "").strip()
+        uid, text = msg.chat.id, tg.written(msg).strip()
         if text == "/id" or (text == "/start" and uid not in (self.allowed or ())):
             return await self.say(uid, f"Твой Telegram ID {uid}. Передай его владельцу бота для доступа.")
         if uid not in (self.allowed or ()):
@@ -314,7 +314,7 @@ class Guests:
             return await self.say(uid, ("Выполняю твою задачу." if busy else "Можешь прислать задачу.") + limit)
         if text == "/stop" and not busy:
             return await self.say(uid, "Сейчас нет активной задачи.")
-        if not text or (text.startswith("/") and text != "/stop"):
+        if not text or tg.attached(msg) or (text.startswith("/") and text != "/stop"):
             return await self.say(uid, "Пришли задачу текстом. /status покажет её состояние, /stop прервёт работу. "
                                   "Задачи выполняются на компьютере владельца. Не присылай секреты.")
         try:

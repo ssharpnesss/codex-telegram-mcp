@@ -6,7 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock, patch
 
-from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramRetryAfter
+from aiogram.types import RichMessage
 
 import agents
 import agent_icons
@@ -278,7 +279,14 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
     async def test_label_of_agent_and_formatting_in_answer(self):
         self.panel.add_claude("second", tg.DESKTOP)
         self.panel.states["second"].start("t", 100)
-        await self.panel.event({"claude": "second", "turn": "t", "ok": True, "answer": "```py\nx = 1\n```"})
+        answer = {"claude": "second", "turn": "t", "ok": True, "answer": "```py\nx = 1\n```"}
+        await self.panel.event(answer)
+        lead, code, summary = self.bot.send_rich_message.await_args.args[1].blocks
+        self.assertEqual((lead.text[-1], code.text, code.language), ("[second] ", "x = 1", "py"))
+        self.assertIn("Готово", summary.text[0])
+        self.panel.states["second"].start("t", 100)
+        self.bot.send_rich_message.side_effect = TelegramBadRequest(Mock(), "Bad Request")
+        await self.panel.event(answer)
         sent = self.bot.send_message.await_args
         self.assertTrue(sent.args[1].startswith("✨ [second] x = 1\n\nГотово"))
         self.assertEqual([e.type for e in sent.kwargs["entities"]], ["custom_emoji", "pre"])
@@ -545,6 +553,53 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             destination.write_bytes(data)
         self.bot.download.side_effect = download
         return update
+
+    def rich(self, *blocks):
+        update = msg(None)
+        update.message.rich_message = RichMessage.model_validate({"blocks": blocks})
+        async def download(_, destination, **__):
+            destination.write_bytes(b"data")
+        self.bot.download.side_effect = download
+        return update
+
+    async def test_rich_message_works_like_text(self):
+        def sent():
+            self.chat.turn = None
+            return self.rpc.call.await_args.args[1]["input"]
+        task = [{"type": "heading", "text": "Задача", "size": 1},
+                {"type": "paragraph", "text": ["Почини ", {"type": "code", "text": "run.py"}]}]
+        await self.panel.update(self.rich(*task))
+        self.assertEqual(sent(), [{"type": "text", "text": "# Задача\n\nПочини `run.py`"}])
+        self.assertIn("Почини", self.panel.states["codex"].title)
+        await self.panel.update(self.rich({"type": "paragraph", "text": [
+            {"type": "bot_command", "text": "/codex", "bot_command": "/codex"}, " Привет"]}))
+        self.assertEqual(sent()[0]["text"], "Привет")
+        quote = self.rich({"type": "paragraph", "text": "/stop"})
+        quote.message.forward_origin = Obj()
+        await self.panel.update(quote)
+        self.assertIn("Пересланное", sent()[0]["text"])
+        self.chat.question = (45, [{"id": "q"}], {})
+        await self.panel.update(self.rich({"type": "paragraph", "text": "Да"}))
+        self.rpc.write.assert_called_with({"id": 45, "result": {"answers": {"q": {"answers": ["Да"]}}}})
+
+    async def test_rich_message_brings_all_media(self):
+        ids = {"file_id": "f", "file_unique_id": "u"}
+        blocks = [{"type": "paragraph", "text": "Сравни"},
+                  {"type": "photo", "photo": [{**ids, "width": 1, "height": 1}]},
+                  {"type": "document", "document": {**ids, "file_name": "main.py"}}]
+        with patch.object(tg, "STATE", Path(tempfile.mkdtemp())):
+            await self.panel.update(self.rich(*blocks))
+            text, image = self.rpc.call.await_args.args[1]["input"]
+            self.assertEqual(image["type"], "localImage")
+            self.assertTrue(text["text"].startswith("Сравни\n\n[Вложение 1 · фото]\n\n[Вложение 2 · файл]\nВложение 2 "))
+            self.assertIn('Имя файла: "main.py"', text["text"])
+            self.panel.add_claude("second", Path.cwd())
+            self.panel.selected = "second"
+            with patch.object(self.panel, "begin", AsyncMock()) as begin:
+                await self.panel.update(self.rich(*blocks))
+            job = begin.await_args.args[1]
+            self.assertEqual([b["type"] for b in job.blocks], ["image", "text"])
+            self.assertTrue(job.file)
 
     async def test_voice_goes_to_model_that_understands_audio(self):
         models = [{"model": "deaf", "inputModalities": ["text"]}, {"model": "hears", "inputModalities": ["text", "audio"]}]

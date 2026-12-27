@@ -10,9 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock, Mock, patch
 
-from aiogram.exceptions import TelegramNetworkError
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiohttp import ClientError
 
+import agent_icons
 import install
 import telegram_bridge as tg
 
@@ -541,6 +542,40 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         self.chat.turn = "running"
         self.assertFalse(await self.chat.update(msg("/off")))
         self.server.call.assert_not_called()
+
+    async def test_answer_with_table_is_rich_and_falls_back_to_text(self):
+        table = "| a | b |\n|---|---|\n| 1 | 2 |"
+        self.bot.send_rich_message.return_value = Obj(message_id=21)
+        self.assertEqual(await tg.deliver(self.bot, 7, table, claude=True), [21])
+        self.bot.send_message.assert_not_called()
+        self.assertEqual(self.bot.send_rich_message.await_args.args[1].blocks[1].type, "table")
+        self.assertEqual(await tg.deliver(self.bot, 7, "Готово.", claude=True), [15])
+        self.bot.send_rich_message.reset_mock()
+        self.bot.send_message.reset_mock()
+        self.bot.send_rich_message.side_effect = TelegramBadRequest(Mock(), "Bad Request: RICH_MESSAGE_INVALID")
+        self.assertEqual(await tg.deliver(self.bot, 7, table, claude=True), [15])
+        self.assertEqual(self.bot.send_rich_message.await_count, 2)  # Второй раз без значка.
+        self.bot.send_message.assert_awaited_once()
+
+    async def test_rich_answer_retries_and_leaves_deleted_topic(self):
+        self.bot.send_rich_message.side_effect = [
+            TelegramNetworkError(Mock(), "сбой"), TelegramBadRequest(Mock(), "Bad Request: message thread not found"), Obj(message_id=21)]
+        agent_icons.TOPIC.set(55)
+        self.addCleanup(agent_icons.LOST.discard, 55)
+        with patch.object(agent_icons.asyncio, "sleep", AsyncMock()):
+            self.assertEqual(await tg.deliver(self.bot, 7, "- a", claude=False), [21])
+        self.assertIn(55, agent_icons.LOST)
+        self.assertNotIn("message_thread_id", self.bot.send_rich_message.await_args.kwargs)
+        self.bot.send_message.assert_not_called()
+
+    async def test_edit_uses_rich_message(self):
+        edit = {"name": "edit", "arguments": {"message_id": 5, "text": "# Итог"}}
+        with patch.object(tg, "owner_id", return_value=7):
+            await tg.mcp_call(self.bot, edit)
+            self.assertIn("rich_message", self.bot.edit_message_text.await_args.kwargs)
+            self.bot.edit_message_text.side_effect = [TelegramBadRequest(Mock(), "Bad Request: RICH"), None]
+            await tg.mcp_call(self.bot, edit)
+            self.assertEqual(self.bot.edit_message_text.await_args.args, ("Итог",))
 
     async def test_photo(self):
         with patch.object(tg, "STATE", Path.cwd()), patch.object(Path, "mkdir"):

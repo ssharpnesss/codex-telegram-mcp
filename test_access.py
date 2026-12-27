@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from datetime import datetime, UTC
 
 from aiogram.exceptions import TelegramRetryAfter
+from aiogram.types import RichMessage
 
 import agent_icons
 import agents
@@ -97,6 +98,10 @@ class GuestTests(unittest.IsolatedAsyncioTestCase):
         photo.message.photo = [Obj(file_size=20)]
         for update in (group, robot, quote, photo, click("use:claude", 8), msg("task", 8, 7)):
             await self.panel.update(update)
+        rich = msg(None, 8, 8)
+        rich.message.rich_message = RichMessage.model_validate({"blocks": [{"type": "photo", "photo": [
+            {"file_id": "f", "file_unique_id": "u", "width": 1, "height": 1}]}]})
+        await self.panel.update(rich)
         self.bot.download.assert_not_called()
         self.rpc.call.assert_not_called()
         self.assertFalse(any("Codex CLI" in c.args[1] for c in self.bot.send_message.await_args_list))
