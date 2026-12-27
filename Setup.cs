@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyVersion("2.6.0.0")]
 [assembly: AssemblyProduct("Codex Telegram MCP")]
 
 sealed class Setup : Form
@@ -39,7 +39,7 @@ sealed class Setup : Form
 
     public Setup()
     {
-        Text = "Codex Telegram MCP  2.5";
+        Text = "Codex Telegram MCP  2.6";
         Font = new Font("Segoe UI", 10);
         BackColor = Color.White;
         ForeColor = Color.FromArgb(25, 38, 53);
@@ -98,7 +98,7 @@ sealed class Setup : Form
         using (var stream = typeof(Setup).Assembly.GetManifestResourceStream("payload.zip"))
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
             archive.ExtractToDirectory(root);
-        File.WriteAllText(Path.Combine(root, "installed.ok"), "2.5");
+        File.WriteAllText(Path.Combine(root, "installed.ok"), "2.6");
         return root;
     }
 
